@@ -23,8 +23,98 @@ int toInt(const std::string& s, int fallback) {
 }
 bool isAudio(const fs::path& p) {
     const auto e = lower(str(p.extension()));
-    return e == ".wav" || e == ".aif" || e == ".aiff" || e == ".flac" || e == ".ogg";
+    return e == ".wav" || e == ".rf64" || e == ".aif" || e == ".aiff" || e == ".aifc" || e == ".flac" || e == ".ogg";
 }
+/** Reads an SFZ file, expanding #define and #include (paths are relative to the main file). */
+class SfzPreprocessor {
+public:
+    SfzPreprocessor(fs::path root, std::vector<std::string>& w) : base(std::move(root)), warnings(w) {}
+    std::string text;
+
+    bool read(const fs::path& file, int depth, std::string& error) {
+        std::ifstream f(file, std::ios::binary);
+        if (!f) { error = "cannot open " + str(file); return false; }
+        std::string line;
+        bool firstLine = true;
+        while (std::getline(f, line)) {
+            if (firstLine && line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3); // UTF-8 BOM
+            firstLine = false;
+            consumed += line.size() + 1;
+            if (consumed > kLimit) { error = "SFZ too large"; return false; }
+            stripComments(line);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::istringstream words(line);
+            std::string directive;
+            words >> directive;
+            if (directive == "#define") {
+                std::string name, value;
+                words >> name >> value;
+                if (name.size() > 1 && name[0] == '$' && defines.size() < 1000) defines[name] = substitute(value);
+                continue;
+            }
+            line = substitute(line);
+            const auto at = line.find("#include");
+            if (at == std::string::npos) {
+                if (text.size() + line.size() > kLimit) { error = "SFZ too large"; return false; }
+                text += line + '\n';
+                continue;
+            }
+            text += line.substr(0, at) + '\n';
+            const auto open = line.find('"', at), close = open == std::string::npos ? open : line.find('"', open + 1);
+            if (close == std::string::npos) { warnings.push_back("malformed #include: " + line); continue; }
+            std::string rel = line.substr(open + 1, close - open - 1);
+            std::replace(rel.begin(), rel.end(), '\\', '/');
+            if (depth >= 16 || ++included > 1000) { error = "SFZ includes nested too deeply"; return false; }
+            std::string inner;
+            if (!read(base / u8p(rel), depth + 1, inner)) {
+                if (inner.find("cannot open") != 0) { error = inner; return false; }
+                warnings.push_back("missing #include: " + rel);
+            }
+        }
+        return true;
+    }
+
+private:
+    static constexpr size_t kLimit = 16u * 1024u * 1024u;
+
+    void stripComments(std::string& line) {
+        std::string kept;
+        for (size_t i = 0; i < line.size();) {
+            if (inBlock) {
+                const auto end = line.find("*/", i);
+                if (end == std::string::npos) break;
+                inBlock = false;
+                i = end + 2;
+            } else if (line.compare(i, 2, "//") == 0) break;
+            // "/*" opens a comment only at the start of a token: sample paths may contain it.
+            else if (line.compare(i, 2, "/*") == 0 && (i == 0 || std::isspace(static_cast<unsigned char>(line[i - 1])))) { inBlock = true; i += 2; }
+            else kept += line[i++];
+        }
+        line = std::move(kept);
+    }
+
+    std::string substitute(const std::string& in) const {
+        if (defines.empty() || in.find('$') == std::string::npos) return in;
+        std::string out;
+        for (size_t i = 0; i < in.size();) {
+            const std::pair<const std::string, std::string>* best = nullptr;
+            if (in[i] == '$')
+                for (const auto& d : defines)
+                    if (in.compare(i, d.first.size(), d.first) == 0 && (!best || d.first.size() > best->first.size())) best = &d;
+            if (best) { out += best->second; i += best->first.size(); }
+            else out += in[i++];
+            if (out.size() > 65536) break; // no single line legitimately expands this far
+        }
+        return out;
+    }
+
+    fs::path base;
+    std::vector<std::string>& warnings;
+    std::map<std::string, std::string> defines;
+    size_t consumed = 0;
+    int included = 0;
+    bool inBlock = false;
+};
 } // namespace
 
 int parseNoteName(const std::string& t) {
@@ -93,17 +183,9 @@ void assignLayerRanges(std::vector<SampleRef>& samples) {
 }
 
 bool parseSfz(const std::string& sfzPath, std::vector<SampleRef>& out, std::vector<std::string>& warnings, std::string& error) {
-    std::ifstream f(u8p(sfzPath), std::ios::binary);
-    if (!f) { error = "cannot open " + sfzPath; return false; }
-    std::string text, line;
-    while (std::getline(f, line)) {
-        if (const auto c = line.find("//"); c != std::string::npos) line.erase(c);
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.find("#include") != std::string::npos || line.find("#define") != std::string::npos)
-            warnings.push_back("SFZ preprocessor directive not supported: " + line);
-        text += line + '\n';
-        if (text.size() > 16u * 1024u * 1024u) { error = "SFZ too large"; return false; }
-    }
+    SfzPreprocessor pre(u8p(sfzPath).parent_path(), warnings);
+    if (!pre.read(u8p(sfzPath), 0, error)) return false;
+    const std::string& text = pre.text;
     using Opcodes = std::map<std::string, std::string>;
     Opcodes control, global, master, group, region;
     Opcodes* current = &global;
@@ -127,6 +209,8 @@ bool parseSfz(const std::string& sfzPath, std::vector<SampleRef>& out, std::vect
         };
         const int single = key("key", -1);
         r.midi = key("pitch_keycenter", single >= 0 ? single : key("lokey", r.midi));
+        if (r.midi >= 0) // offsets declared under <control> shift every key
+            r.midi += toInt(control["note_offset"], 0) + 12 * toInt(control["octave_offset"], 0);
         r.loVel = std::clamp(key("lovel", 1), 1, 127);
         r.hiVel = std::clamp(key("hivel", 127), r.loVel, 127);
         r.roundRobin = std::max(0, key("seq_position", r.roundRobin + 1) - 1);
@@ -192,8 +276,20 @@ bool scanLibrary(const std::string& directory, std::vector<SampleRef>& out, std:
     std::sort(audio.begin(), audio.end());
     std::sort(sfz.begin(), sfz.end());
     if (!sfz.empty()) {
-        if (sfz.size() > 1) warnings.push_back("several SFZ files found; using " + str(sfz[0].filename()) + " (choose others manually)");
-        if (!parseSfz(str(sfz[0]), out, warnings, error)) return false;
+        // Libraries often ship include fragments beside the main file: use the one mapping the most samples.
+        size_t chosen = 0;
+        std::vector<std::string> notes;
+        for (size_t i = 0; i < std::min<size_t>(sfz.size(), 64); ++i) {
+            std::vector<SampleRef> regions;
+            std::vector<std::string> w;
+            std::string e;
+            if (parseSfz(str(sfz[i]), regions, w, e) && regions.size() > out.size()) { out = std::move(regions); notes = std::move(w); chosen = i; }
+            else if (out.empty()) error = e;
+        }
+        if (out.empty()) return false;
+        error.clear();
+        warnings.insert(warnings.end(), notes.begin(), notes.end());
+        if (sfz.size() > 1) warnings.push_back("several SFZ files found; using " + str(sfz[chosen].filename()));
     } else {
         for (const auto& p : audio) out.push_back(mappingFromFileName(str(p)));
         assignLayerRanges(out);

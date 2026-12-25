@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "TestFramework.h"
 #include "Core/Common.h"
 #include "Core/Json.h"
@@ -169,4 +170,73 @@ TEST(Unit, RejectsOutOfRangeMechanicalNoise) {
     p = makeDefaultPiano();
     p.mechanical.pedalT60 = std::numeric_limits<float>::infinity();
     CHECK(!p.validate(err));
+}
+
+namespace {
+std::string writeFile(const std::string& path, const std::string& bytes) {
+    std::ofstream o(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
+    o << bytes;
+    return path;
+}
+std::string le(uint64_t v, int n) { std::string s; for (int i = 0; i < n; ++i) s += char((v >> (8 * i)) & 255); return s; }
+std::string be(uint64_t v, int n) { std::string s = le(v, n); std::reverse(s.begin(), s.end()); return s; }
+}
+
+TEST(Unit, SfzExpandsDefinesAndIncludes) {
+    const std::string dir = tempDir("sfzinc");
+    writeFile(dir + "/regions.sfz", "<region> sample=$NAME.wav key=$KEY /* block\n comment */ lovel=$LO\n");
+    const std::string main = writeFile(dir + "/main.sfz",
+        "\xEF\xBB\xBF#define $NAME piano\n#define $KEY c4\n#define $LO 20\n<control> note_offset=1\n#include \"regions.sfz\"\n#include \"absent.sfz\"\n");
+    std::vector<SampleRef> out;
+    std::vector<std::string> warnings;
+    std::string err;
+    CHECK(parseSfz(main, out, warnings, err));
+    CHECK(out.size() == 1);
+    CHECK(out[0].midi == 61);
+    CHECK(out[0].loVel == 20);
+    CHECK(out[0].path.find("piano.wav") != std::string::npos);
+    CHECK(warnings.size() == 1); // the missing include
+}
+
+TEST(Unit, SfzSelfIncludeIsRejected) {
+    const std::string dir = tempDir("sfzloop");
+    const std::string main = writeFile(dir + "/loop.sfz", "#include \"loop.sfz\"\n");
+    std::vector<SampleRef> out;
+    std::vector<std::string> warnings;
+    std::string err;
+    CHECK(!parseSfz(main, out, warnings, err));
+}
+
+TEST(Unit, LoadsAifcLittleEndianAndFloat) {
+    const std::string dir = tempDir("aifc");
+    const std::string rate = std::string("\x40\x0e\xbb\x80", 4) + std::string(6, '\0'); // 48000
+    const auto make = [&](const std::string& type, int bits, const std::string& pcm) {
+        const std::string comm = be(1, 2) + be(4, 4) + be(uint64_t(bits), 2) + rate + type;
+        const std::string body = "AIFCCOMM" + be(comm.size(), 4) + comm + "SSND" + be(pcm.size() + 8, 4) + be(0, 8) + pcm;
+        return "FORM" + be(body.size(), 4) + body;
+    };
+    std::string sowt, fl32;
+    for (int i = 0; i < 4; ++i) { sowt += le(16384, 2); fl32 += be(0x3F000000u, 4); }
+    for (const auto& file : {writeFile(dir + "/a.aifc", make("sowt", 16, sowt)), writeFile(dir + "/b.aifc", make("fl32", 32, fl32))}) {
+        AudioData d;
+        std::string err;
+        CHECK(loadWavOrAiff(file, d, err));
+        CHECK(d.frames() == 4);
+        CHECK_NEAR(d.channels[0][0], 0.5, 1e-6);
+    }
+}
+
+TEST(Unit, LoadsRf64Wave) {
+    std::string pcm;
+    for (int i = 0; i < 8; ++i) pcm += le(16384, 2);
+    const std::string ds64 = le(0, 8) + le(pcm.size(), 8) + le(8, 8) + le(0, 4);
+    const std::string fmt = le(1, 2) + le(1, 2) + le(48000, 4) + le(96000, 4) + le(2, 2) + le(16, 2);
+    const std::string file = writeFile(tempDir("rf64") + "/a.wav",
+        "RF64" + le(0xFFFFFFFFu, 4) + "WAVEds64" + le(ds64.size(), 4) + ds64 + "fmt " + le(fmt.size(), 4) + fmt
+        + "data" + le(0xFFFFFFFFu, 4) + pcm);
+    AudioData d;
+    std::string err;
+    CHECK(loadWavOrAiff(file, d, err));
+    CHECK(d.frames() == 8);
+    CHECK_NEAR(d.channels[0][7], 0.5, 1e-6);
 }

@@ -17,7 +17,7 @@ public:
             if (WaveOutStream::isSupported(index, r, wanted())) rates.add(r);
         return rates;
     }
-    juce::Array<int> getAvailableBufferSizes() override { return {256, 384, 512, 768, 1024, 2048, 4096}; }
+    juce::Array<int> getAvailableBufferSizes() override { return {128, 192, 256, 384, 512, 768, 1024, 2048, 4096}; }
     int getDefaultBufferSize() override { return 512; }
 
     juce::String open(const juce::BigInteger&, const juce::BigInteger&, double rate, int size) override {

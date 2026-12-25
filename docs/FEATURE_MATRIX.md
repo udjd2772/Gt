@@ -15,14 +15,15 @@
 | 모달 바디, FDN 리버브 | O | O | FDN만 |
 | 절차적 타건·키오프·페달 잡음 | O | O | 간접 |
 | 프로파일 저장·CRC32·검증 | O | O | O |
-| WAV/AIFF 읽기, FLAC/OGG(JUCE) | O | O | WAV만 |
+| WAV(RF64 포함)/AIFF/AIFF-C 읽기, FLAC/OGG(JUCE) | O | O | WAV·RF64·AIFF-C |
 | SFZ·파일명·CSV 매핑 | O | O | O |
 | VQT(36/48/96), STFT, HPSS | O | O | O |
 | 배음·비조화성·감쇠·맥놀이·잔차 계측 | O | O | 합성음 왕복만 |
 | 일시정지·취소·재시도, 품질 보고서 | O | O | O |
 | 프리셋 관리 | O | O | O |
 | GUI 4개 화면 | O | O | 실행 확인만 |
-| WASAPI Shared/Exclusive (JUCE) | O | O | X |
+| WASAPI 저지연/Shared/Exclusive (JUCE) | O | O | X |
+| ASIO (JUCE, Standalone) | O | O | X (실행한 적 없음) |
 | Windows MME (자체 구현) | O | O | X (실행한 적 없음) |
 | VST3 Float32/64, 자동화, 상태 저장 | O | O | pluginval |
 
@@ -38,5 +39,5 @@
 - 페이저는 Float32, 믹스·필터·리버브는 Float64 (지시서의 "내부 전체 Float64"와 다름).
 - 부하가 크면 새 음의 공진기 수를 줄임(128음 초과 96개, 256음 초과 48개).
 - AVX-512, ICQT/ISTFT 재구성, 피치벤드 범위 설정(±2 고정), 애프터터치 없음.
-- SFZ는 첫 파일만 자동 선택, `#include`/`#define` 미지원. 암호화·독점 형식 미지원.
+- SFZ가 여러 개면 매핑이 가장 많은 파일을 자동 선택. `#include`/`#define` 지원(include 경로는 주 파일 기준). 그 밖의 SFZ opcode 대부분은 무시. 암호화·독점 형식 미지원.
 - 화면 건반(JUCE MidiKeyboardState)과 Standalone 플레이어는 JUCE 내부 잠금을 사용.

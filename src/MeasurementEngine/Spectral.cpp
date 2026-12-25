@@ -5,6 +5,18 @@ namespace sfim {
 
 size_t nextPow2(size_t n) { size_t p = 1; while (p < n) p <<= 1; return p; }
 
+namespace {
+/** Twiddles for the last size used on this thread: analysis repeats a few sizes many times. */
+const std::vector<std::complex<double>>& twiddles(size_t n) {
+    thread_local std::vector<std::complex<double>> table;
+    if (table.size() != n / 2) {
+        table.resize(n / 2);
+        for (size_t i = 0; i < n / 2; ++i) table[i] = std::polar(1.0, -kTwoPi * double(i) / double(n));
+    }
+    return table;
+}
+} // namespace
+
 void fft(std::vector<std::complex<double>>& x) {
     const size_t n = x.size();
     if (n < 2 || (n & (n - 1)) != 0) return;
@@ -14,15 +26,17 @@ void fft(std::vector<std::complex<double>>& x) {
         j ^= bit;
         if (i < j) std::swap(x[i], x[j]);
     }
-    std::vector<std::complex<double>> tw(n / 2);
-    for (size_t i = 0; i < n / 2; ++i) tw[i] = std::polar(1.0, -kTwoPi * double(i) / double(n));
+    const auto& tw = twiddles(n);
     for (size_t len = 2; len <= n; len <<= 1) {
         const size_t step = n / len;
         for (size_t i = 0; i < n; i += len)
             for (size_t k = 0; k < len / 2; ++k) {
-                const auto v = x[i + k + len / 2] * tw[k * step];
-                x[i + k + len / 2] = x[i + k] - v;
-                x[i + k] += v;
+                // Written out: std::complex multiplication adds costly NaN recovery on some compilers.
+                const auto w = tw[k * step], b = x[i + k + len / 2], a = x[i + k];
+                const double re = b.real() * w.real() - b.imag() * w.imag();
+                const double im = b.real() * w.imag() + b.imag() * w.real();
+                x[i + k + len / 2] = {a.real() - re, a.imag() - im};
+                x[i + k] = {a.real() + re, a.imag() + im};
             }
     }
 }
@@ -74,20 +88,59 @@ void hpss(const Spectrogram& in, Spectrogram& h, Spectrogram& p, int timeSpan, i
     }
 }
 
-std::complex<double> probe(const std::vector<float>& x, ptrdiff_t start, int length, double hz, double sr) {
+ProbeKernel::ProbeKernel(int length, double hz, double sr) {
+    const size_t n = static_cast<size_t>(std::max(0, length));
+    re.resize(n);
+    im.resize(n);
     const double w = kTwoPi * hz / sr, ww = kTwoPi / length;
-    const std::complex<double> rot = std::polar(1.0, -w), wrot = std::polar(1.0, ww);
-    std::complex<double> ph = std::polar(1.0, w * (length / 2)), wp(1.0, 0.0), acc(0.0, 0.0);
-    double norm = 0;
-    for (int i = 0; i < length; ++i) {
-        const double win = 0.5 - 0.5 * wp.real();
-        const ptrdiff_t k = start + i;
-        if (k >= 0 && k < static_cast<ptrdiff_t>(x.size())) acc += double(x[size_t(k)]) * win * ph;
+    const double cr = std::cos(w), ci = -std::sin(w), wr = std::cos(ww), wi = std::sin(ww);
+    double pr = std::cos(w * (length / 2)), pi = std::sin(w * (length / 2)), hr = 1.0, hi = 0.0, norm = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const double win = 0.5 - 0.5 * hr;
+        re[i] = win * pr;
+        im[i] = win * pi;
         norm += win;
-        ph *= rot;
-        wp *= wrot;
+        const double nr = pr * cr - pi * ci;
+        pi = pr * ci + pi * cr;
+        pr = nr;
+        const double mr = hr * wr - hi * wi;
+        hi = hr * wi + hi * wr;
+        hr = mr;
     }
-    return norm > 0 ? acc * (2.0 / norm) : std::complex<double>();
+    scale = norm > 0 ? 2.0 / norm : 0.0;
+}
+
+std::complex<double> ProbeKernel::apply(const std::vector<float>& x, ptrdiff_t start) const {
+    // Samples outside the signal count as silence.
+    const ptrdiff_t n = static_cast<ptrdiff_t>(re.size());
+    ptrdiff_t i = std::max<ptrdiff_t>(0, -start);
+    const ptrdiff_t end = std::min(n, static_cast<ptrdiff_t>(x.size()) - start);
+    double ar = 0, ai = 0;
+#if defined(SFIM_X64)
+    __m128d r0 = _mm_setzero_pd(), r1 = _mm_setzero_pd(), i0 = _mm_setzero_pd(), i1 = _mm_setzero_pd();
+    for (; i + 4 <= end; i += 4) {
+        const __m128 v = _mm_loadu_ps(x.data() + start + i);
+        const __m128d lo = _mm_cvtps_pd(v), hi = _mm_cvtps_pd(_mm_movehl_ps(v, v));
+        r0 = _mm_add_pd(r0, _mm_mul_pd(lo, _mm_loadu_pd(re.data() + i)));
+        r1 = _mm_add_pd(r1, _mm_mul_pd(hi, _mm_loadu_pd(re.data() + i + 2)));
+        i0 = _mm_add_pd(i0, _mm_mul_pd(lo, _mm_loadu_pd(im.data() + i)));
+        i1 = _mm_add_pd(i1, _mm_mul_pd(hi, _mm_loadu_pd(im.data() + i + 2)));
+    }
+    r0 = _mm_add_pd(r0, r1);
+    i0 = _mm_add_pd(i0, i1);
+    ar = _mm_cvtsd_f64(_mm_add_sd(r0, _mm_unpackhi_pd(r0, r0)));
+    ai = _mm_cvtsd_f64(_mm_add_sd(i0, _mm_unpackhi_pd(i0, i0)));
+#endif
+    for (; i < end; ++i) {
+        const double v = x[static_cast<size_t>(start + i)];
+        ar += v * re[static_cast<size_t>(i)];
+        ai += v * im[static_cast<size_t>(i)];
+    }
+    return {ar * scale, ai * scale};
+}
+
+std::complex<double> probe(const std::vector<float>& x, ptrdiff_t start, int length, double hz, double sr) {
+    return ProbeKernel(length, hz, sr).apply(x, start);
 }
 
 VqtResult vqt(const std::vector<float>& x, double sr, size_t start, double fMin, double fMax,
@@ -97,15 +150,19 @@ VqtResult vqt(const std::vector<float>& x, double sr, size_t start, double fMin,
     const double alpha = std::pow(2.0, 1.0 / bpo) - 1.0;
     for (double f = fMin; f <= std::min(fMax, sr * 0.45); f *= 1.0 + alpha) r.hz.push_back(f);
     const size_t hop = std::max<size_t>(1, static_cast<size_t>(hopSeconds * sr));
+    std::vector<ProbeKernel> kernels;
+    kernels.reserve(r.hz.size());
+    for (const double hz : r.hz)
+        kernels.emplace_back(std::max(32, static_cast<int>(sr / (alpha * hz + gamma))), hz, sr);
     for (int t = 0; t < maxFrames; ++t) {
         const size_t centre = start + static_cast<size_t>(t) * hop;
         if (centre >= x.size()) break;
         std::vector<float> frame(r.hz.size());
         for (size_t b = 0; b < r.hz.size(); ++b) {
-            const int len = std::max(32, static_cast<int>(sr / (alpha * r.hz[b] + gamma)));
+            const int len = kernels[b].length();
             // Window starts at the analysis origin while it would otherwise precede it.
             const ptrdiff_t first = std::max<ptrdiff_t>(ptrdiff_t(start), ptrdiff_t(centre) - len / 2);
-            frame[b] = static_cast<float>(std::abs(probe(x, first, len, r.hz[b], sr)));
+            frame[b] = static_cast<float>(std::abs(kernels[b].apply(x, first)));
         }
         r.frames.push_back(std::move(frame));
     }

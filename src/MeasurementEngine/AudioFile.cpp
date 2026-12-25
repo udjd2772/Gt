@@ -63,20 +63,29 @@ bool loadWavOrAiff(const std::string& path, AudioData& out, std::string& error) 
     std::ifstream in(u8p(path), std::ios::binary);
     if (!in.read(reinterpret_cast<char*>(f.data()), static_cast<std::streamsize>(f.size()))) { error = "read failed: " + path; return false; }
 
-    const bool wav = !std::memcmp(f.data(), "RIFF", 4) && !std::memcmp(f.data() + 8, "WAVE", 4);
-    const bool aiff = !std::memcmp(f.data(), "FORM", 4) && !std::memcmp(f.data() + 8, "AIFF", 4);
+    const bool rf64 = !std::memcmp(f.data(), "RF64", 4) || !std::memcmp(f.data(), "BW64", 4);
+    const bool wav = (rf64 || !std::memcmp(f.data(), "RIFF", 4)) && !std::memcmp(f.data() + 8, "WAVE", 4);
+    const bool aifc = !std::memcmp(f.data(), "FORM", 4) && !std::memcmp(f.data() + 8, "AIFC", 4);
+    const bool aiff = aifc || (!std::memcmp(f.data(), "FORM", 4) && !std::memcmp(f.data() + 8, "AIFF", 4));
     if (!wav && !aiff) { error = "not a WAV or AIFF file: " + path; return false; }
 
     int channels = 0, bits = 0, format = 1;
     double rate = 0;
     const uint8_t* data = nullptr;
     size_t dataBytes = 0;
+    uint64_t data64 = 0;      // RF64 keeps the real data size in the ds64 chunk
+    bool little = false;      // AIFF-C "sowt"
+    bool aifcFloat = false;
+    bool badCompression = false;
     for (size_t pos = 12; pos + 8 <= f.size();) {
         const uint8_t* h = f.data() + pos;
-        const size_t len = readUint(h + 4, 4, aiff);
+        size_t len = readUint(h + 4, 4, aiff);
+        if (rf64 && len == 0xFFFFFFFFu && !std::memcmp(h, "data", 4)) len = static_cast<size_t>(std::min<uint64_t>(data64, f.size()));
         const size_t avail = std::min(len, f.size() - pos - 8);
         const uint8_t* body = h + 8;
-        if (wav && !std::memcmp(h, "fmt ", 4) && avail >= 16) {
+        if (rf64 && !std::memcmp(h, "ds64", 4) && avail >= 24) {
+            data64 = readUint(body + 8, 4, false) | static_cast<uint64_t>(readUint(body + 12, 4, false)) << 32;
+        } else if (wav && !std::memcmp(h, "fmt ", 4) && avail >= 16) {
             format = static_cast<int>(readUint(body, 2, false));
             channels = static_cast<int>(readUint(body + 2, 2, false));
             rate = readUint(body + 4, 4, false);
@@ -88,21 +97,31 @@ bool loadWavOrAiff(const std::string& path, AudioData& out, std::string& error) 
             channels = static_cast<int>(readUint(body, 2, true));
             bits = static_cast<int>(readUint(body + 6, 2, true));
             rate = extended80(body + 8);
+            if (aifc && avail >= 22) {
+                const auto is = [body](const char* id) { return !std::memcmp(body + 18, id, 4); };
+                little = is("sowt");
+                aifcFloat = is("fl32") || is("FL32") || is("fl64") || is("FL64");
+                if (is("fl32") || is("FL32")) bits = 32;
+                else if (is("fl64") || is("FL64")) bits = 64;
+                else if (is("in24")) bits = 24;
+                else if (is("in32")) bits = 32;
+                badCompression = !(little || aifcFloat || is("NONE") || is("twos") || is("in24") || is("in32"));
+            }
         } else if (aiff && !std::memcmp(h, "SSND", 4) && avail >= 8) {
             const size_t offset = readUint(body, 4, true);
             if (8 + offset < avail) { data = body + 8 + offset; dataBytes = avail - 8 - offset; }
         }
         pos += 8 + len + (len & 1);
     }
-    const bool isFloat = wav && format == 3;
+    const bool isFloat = (wav && format == 3) || aifcFloat;
     if (!data || channels < 1 || channels > 32 || !(rate >= 8000 && rate <= 768000)
         || (bits != 8 && bits != 16 && bits != 24 && bits != 32 && !(isFloat && bits == 64))
-        || (isFloat && bits != 32 && bits != 64) || (wav && format != 1 && format != 3)) {
+        || (isFloat && bits != 32 && bits != 64) || (wav && format != 1 && format != 3) || badCompression) {
         error = "unsupported or damaged audio encoding: " + path;
         return false;
     }
     out.sampleRate = rate;
-    if (!decode(data, dataBytes, channels, bits, isFloat, aiff, wav, out)) { error = "no audio frames: " + path; return false; }
+    if (!decode(data, dataBytes, channels, bits, isFloat, aiff && !little, wav, out)) { error = "no audio frames: " + path; return false; }
     return true;
 }
 

@@ -284,16 +284,18 @@ bool analyzeNote(const AudioData& audio, const SampleRef& ref, const AnalysisSet
         for (size_t i = 0; i < hs.size(); ++i)
             if (hs[i] == h && std::abs(1200 * std::log2(fs[i] / law)) < 20) f = fs[i];
         Envelope env;
+        const ProbeKernel partial(win, f, sr);
         for (size_t t = 0; t < frames; t += stride) {
-            const auto c = probe(x, first + ptrdiff_t(t) * hop, win, f, sr);
+            const auto c = partial.apply(x, first + ptrdiff_t(t) * hop);
             env.t.push_back((double(t) * hop + win * 0.5) / sr);
             env.db.push_back(gainToDb(std::abs(c)));
             env.phase.push_back(std::arg(c));
         }
         // Noise floor: same window, half way towards the neighbouring partial.
         std::vector<double> floorVals;
+        const ProbeKernel between(win, f + 0.5 * f1, sr);
         for (size_t t = 0; t < frames; t += std::max<size_t>(1, frames / 9))
-            floorVals.push_back(gainToDb(std::abs(probe(x, first + ptrdiff_t(t) * hop, win, f + 0.5 * f1, sr))));
+            floorVals.push_back(gainToDb(std::abs(between.apply(x, first + ptrdiff_t(t) * hop))));
         std::sort(floorVals.begin(), floorVals.end());
         const double floorDb = std::max(-140.0, floorVals[floorVals.size() / 3]);
         Decay d = fitDecay(env, floorDb);

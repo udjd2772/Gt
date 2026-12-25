@@ -26,7 +26,7 @@ Windows x64용 Standalone 앱과 VST3 악기입니다. 연주할 때 PCM·샘플
 - **Play**: 악기, 파라미터 15개, 폴리포니 64/128/256/384, MIDI 채널, 건반, 레벨 미터, CPU.
 - **Presets**: 검색·카테고리·즐겨찾기·복제·이름 변경·삭제·가져오기·내보내기.
 - **Measurement Studio**: 폴더 선택 → 매핑 확인·수정 → Start → 품질 보고서 → Register preset.
-- **Audio / MIDI** (Standalone): WASAPI Shared/Exclusive, Windows MME, 장치·샘플레이트·버퍼, MIDI 입력.
+- **Audio / MIDI** (Standalone): WASAPI 저지연/Shared/Exclusive, ASIO, Windows MME, 장치·샘플레이트·버퍼·출력 지연 표시, MIDI 입력.
 
 ## 라이선스
 JUCE 8을 AGPLv3로 사용하므로 이 프로젝트도 [AGPL-3.0-or-later](LICENSE)입니다. 비공개 소스로 배포·판매하려면

@@ -34,6 +34,17 @@ struct VqtResult {
 VqtResult vqt(const std::vector<float>& x, double sampleRate, size_t start, double fMin, double fMax,
               int binsPerOctave, double gammaHz, double hopSeconds, int maxFrames);
 
+/** Hann-windowed single-frequency correlator, precomputed so it can be slid over many frames. */
+class ProbeKernel {
+public:
+    ProbeKernel(int length, double hz, double sampleRate);
+    std::complex<double> apply(const std::vector<float>& x, ptrdiff_t start) const;
+    int length() const { return static_cast<int>(re.size()); }
+private:
+    std::vector<double> re, im;
+    double scale = 0;
+};
+
 /** Complex amplitude of one frequency in a Hann window starting at `start` (peak amplitude, phase at window centre). */
 std::complex<double> probe(const std::vector<float>& x, ptrdiff_t start, int length, double hz, double sampleRate);
 

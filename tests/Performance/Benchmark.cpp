@@ -54,5 +54,31 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // Small buffers: the deadline shrinks with the block, so report the worst case per block size.
+    std::printf("\nlow latency, 64-voice sustaining piano, auto SIMD\n");
+    std::printf("%-7s %-12s %9s %9s\n", "block", "deadline_ms", "mean_ms", "max_ms");
+    for (const int small : {32, 64, 128}) {
+        auto e = std::make_unique<Engine>();
+        Engine::Options o;
+        o.workerThreads = 0;
+        e->prepare(o);
+        e->setPolyphony(64);
+        auto piano = makeDefaultPiano();
+        piano.sustaining = true;
+        e->setProfile(std::make_unique<InstrumentProfile>(std::move(piano)));
+        std::vector<MidiEvent> ev{MidiEvent::controller(64, 127)};
+        for (int i = 0; i < 64; ++i) ev.push_back(MidiEvent::noteOn(21 + i, 100));
+        std::vector<double> l(static_cast<size_t>(small)), r(static_cast<size_t>(small));
+        e->process(l.data(), r.data(), small, ev.data(), int(ev.size()));
+        const int count = (quick ? 60 : 500) * 256 / small;
+        double sum = 0, worst = 0;
+        for (int b = 0; b < count; ++b) {
+            const auto t0 = std::chrono::steady_clock::now();
+            e->process(l.data(), r.data(), small, nullptr, 0);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            sum += ms; worst = std::max(worst, ms);
+        }
+        std::printf("%-7d %-12.3f %9.3f %9.3f\n", small, 1000.0 * small / sr, sum / count, worst);
+    }
     return 0;
 }

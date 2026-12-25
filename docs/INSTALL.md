@@ -5,6 +5,12 @@ ZIP을 원하는 곳에 풀면 `SFIM` 폴더가 생깁니다. 설치 프로그�
 ## Standalone
 `Standalone\SFIM Instrument.exe`를 실행합니다.
 
+### 지연 줄이기 (Audio / MIDI 탭)
+- 처음 실행하면 `Windows Audio (Low Latency Mode)`와 작은 버퍼를 고릅니다. 이전 설정이 있으면 그대로 둡니다.
+- 오디오 인터페이스에 ASIO 드라이버가 있으면 `ASIO`가 보통 가장 낮습니다.
+- 소리가 끊기거나 `xruns`가 늘면 버퍼를 한 단계 키우십시오.
+- 표시되는 `output latency`는 드라이버가 알려 주는 값이며 실측값이 아닙니다.
+
 ## VST3
 `VST3\SFIM Instrument.vst3` **폴더 전체**를 `C:\Program Files\Common Files\VST3\`에 복사한 뒤(관리자 권한 필요), DAW에서 플러그인을 다시 검색합니다.
 

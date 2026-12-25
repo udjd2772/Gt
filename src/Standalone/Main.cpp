@@ -41,7 +41,9 @@ private:
         juce::String s;
         if (auto* d = manager.getCurrentAudioDevice())
             s << d->getTypeName() << " | " << d->getName() << " | " << d->getCurrentSampleRate() << " Hz | "
-              << d->getCurrentBufferSizeSamples() << " samples | " << d->getCurrentBitDepth() << "-bit | xruns "
+              << d->getCurrentBufferSizeSamples() << " samples | output latency "
+              << juce::String(1000.0 * d->getOutputLatencyInSamples() / juce::jmax(1.0, d->getCurrentSampleRate()), 1)
+              << " ms | " << d->getCurrentBitDepth() << "-bit | xruns "
               << d->getXRunCount();
         else s = "No audio device is open. Select another device or driver type.";
         status.setText(s, juce::dontSendNotification);
@@ -54,14 +56,17 @@ private:
     juce::TextButton rescan{"Rescan devices"};
 };
 
-/** Device manager offering exactly WASAPI shared, WASAPI exclusive and MME on Windows. */
+/** Windows drivers: WASAPI low latency (default), shared and exclusive, ASIO, MME. */
 class DeviceManager : public juce::AudioDeviceManager {
 public:
     explicit DeviceManager(juce::PropertiesFile& s) : settings(s) {}
     void createAudioDeviceTypes(juce::OwnedArray<juce::AudioIODeviceType>& types) override {
 #if JUCE_WINDOWS
-        for (const auto mode : {juce::WASAPIDeviceMode::shared, juce::WASAPIDeviceMode::exclusive})
+        // The first type with devices becomes the default on a fresh install.
+        for (const auto mode : {juce::WASAPIDeviceMode::sharedLowLatency, juce::WASAPIDeviceMode::shared,
+                                juce::WASAPIDeviceMode::exclusive})
             if (auto* t = juce::AudioIODeviceType::createAudioIODeviceType_WASAPI(mode)) types.add(t);
+        if (auto* asio = juce::AudioIODeviceType::createAudioIODeviceType_ASIO()) types.add(asio);
         types.add(createMmeDeviceType([this] {
             const int id = settings.getIntValue("mmeFormat", 1);
             return id == 3 ? PcmFormat::Float32 : id == 2 ? PcmFormat::Int24 : PcmFormat::Int16;
@@ -70,7 +75,24 @@ public:
         AudioDeviceManager::createAudioDeviceTypes(types);
 #endif
     }
+    /** First run only: fall back if low latency cannot open, then ask for a small buffer. */
+    void preferLowLatency() {
+        if (getCurrentAudioDevice() == nullptr) setCurrentAudioDeviceType("Windows Audio", true);
+        auto* device = getCurrentAudioDevice();
+        if (device == nullptr) return;
+        for (const int size : device->getAvailableBufferSizes()) // ascending
+            if (size >= kPreferredBuffer) {
+                auto setup = getAudioDeviceSetup();
+                if (size >= device->getCurrentBufferSizeSamples()) return;
+                setup.bufferSize = size;
+                const auto previous = getAudioDeviceSetup();
+                if (setAudioDeviceSetup(setup, true).isNotEmpty()) setAudioDeviceSetup(previous, true);
+                return;
+            }
+    }
+
 private:
+    static constexpr int kPreferredBuffer = 128; // 2.7 ms at 48 kHz
     juce::PropertiesFile& settings;
 };
 
@@ -113,6 +135,9 @@ public:
         if (!smokeTest) {
             const auto xml = properties->getXmlValue("audio");
             manager->initialise(0, 2, xml.get(), true);
+           #if JUCE_WINDOWS
+            if (xml == nullptr) manager->preferLowLatency();
+           #endif
             manager->addAudioCallback(&player);
             manager->addMidiInputDeviceCallback({}, &player);
         }

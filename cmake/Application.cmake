@@ -24,8 +24,7 @@ set(SFIM_APP_DEFS
     JUCE_USE_OGGVORBIS=1
     JUCE_USE_MP3AUDIOFORMAT=0
     JUCE_WASAPI=1
-    JUCE_DIRECTSOUND=0
-    JUCE_ASIO=0)
+    JUCE_DIRECTSOUND=0)
 
 set(SFIM_APP_LIBS
     sfim_core
@@ -46,7 +45,7 @@ juce_add_plugin(SfimPlugin
     VST3_CATEGORIES Instrument Synth
     COPY_PLUGIN_AFTER_BUILD FALSE)
 target_sources(SfimPlugin PRIVATE ${SFIM_APP_SOURCES} src/VST3/PluginEntry.cpp)
-target_compile_definitions(SfimPlugin PUBLIC ${SFIM_APP_DEFS} JUCE_VST3_CAN_REPLACE_VST2=0)
+target_compile_definitions(SfimPlugin PUBLIC ${SFIM_APP_DEFS} JUCE_ASIO=0 JUCE_VST3_CAN_REPLACE_VST2=0) # the host owns audio I/O
 target_link_libraries(SfimPlugin PRIVATE ${SFIM_APP_LIBS})
 
 juce_add_gui_app(SfimStandalone PRODUCT_NAME "SFIM Instrument" COMPANY_NAME "SFIM")
@@ -54,7 +53,8 @@ target_sources(SfimStandalone PRIVATE ${SFIM_APP_SOURCES}
     src/Standalone/Main.cpp
     src/Audio/MmeDeviceType.cpp
     src/Audio/WaveOutStream.cpp)
-target_compile_definitions(SfimStandalone PRIVATE ${SFIM_APP_DEFS}
+# ASIO uses the headers bundled with JUCE (GPLv3 option, see docs/THIRD_PARTY.md).
+target_compile_definitions(SfimStandalone PRIVATE ${SFIM_APP_DEFS} JUCE_ASIO=$<BOOL:${WIN32}>
     JUCE_APPLICATION_NAME_STRING="SFIM Instrument" JUCE_APPLICATION_VERSION_STRING="1.0.0")
 target_link_libraries(SfimStandalone PRIVATE ${SFIM_APP_LIBS} juce::juce_gui_extra)
 if(WIN32)
