@@ -19,4 +19,12 @@ jobs:
       - name: Publish draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/SFIM-windows-x64.zip --draft --title "${{ github.ref_name }}" --generate-notes
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # Release already created in the web UI: just attach the build.
+            gh release upload $tag dist/SFIM-windows-x64.zip --clobber
+          } else {
+            gh release create $tag dist/SFIM-windows-x64.zip --draft --title $tag --generate-notes
+          }

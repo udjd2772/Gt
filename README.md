@@ -5,7 +5,7 @@ Windows x64용 Standalone 앱과 VST3 악기입니다. 연주할 때 PCM·샘플
 
 ## 빌드와 릴리스
 푸시하면 Actions의 `windows-ci`(빌드·테스트·VST3 검증·성능·Artifact)와 `validation`(Scalar, ASan)이 시작됩니다.
-결과물은 `windows-ci` 실행 화면의 Artifact `SFIM-windows-x64`입니다. `v1.0.0` 같은 태그를 푸시하면 초안 Release가 생깁니다.
+결과물은 `windows-ci` 실행 화면의 Artifact `SFIM-windows-x64`입니다. `v1.0.0` 같은 태그를 푸시하면 초안 Release가 생깁니다. 웹에서 Release를 만들어 게시한 경우에는 그 Release에 빌드 파일이 첨부됩니다.
 
 ## 현재 검증 상태 (중요)
 | 항목 | 상태 |

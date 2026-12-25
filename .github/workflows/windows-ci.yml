@@ -20,12 +20,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Record runner hardware
         run: Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors
-      - name: Configure
-        run: cmake --preset ${{ matrix.preset }}
-      - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
-      - name: Test
-        run: ctest --preset ${{ matrix.preset }}
+      - name: Build and test
+        run: ./scripts/build.ps1 -Preset ${{ matrix.preset }}
       - name: Standalone smoke test and VST3 validation
         if: matrix.preset == 'windows-release'
         run: ./scripts/validate.ps1
