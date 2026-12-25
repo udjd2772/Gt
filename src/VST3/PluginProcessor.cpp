@@ -17,6 +17,12 @@ AudioLoader makeJuceAudioLoader() {
         const int n = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples, static_cast<juce::int64>(reader->sampleRate * 60)));
         juce::AudioBuffer<float> buffer(static_cast<int>(reader->numChannels), n);
         if (!reader->read(&buffer, 0, n, 0, true, true)) { error = "decode failed"; return false; }
+        // Float files can carry NaN/Inf; one such sample would invalidate the whole profile.
+        for (int c = 0; c < buffer.getNumChannels(); ++c) {
+            auto* samples = buffer.getWritePointer(c);
+            for (int i = 0; i < n; ++i)
+                if (!std::isfinite(samples[i])) samples[i] = 0.0f;
+        }
         out.sampleRate = reader->sampleRate;
         out.channels.clear();
         for (int c = 0; c < buffer.getNumChannels(); ++c)

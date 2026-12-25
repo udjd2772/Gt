@@ -78,6 +78,9 @@ MeasurementPanel::MeasurementPanel(Processor& p) : processor(p), table("samples"
              &rrField, &releaseToggle, &apply, &saveMap, &loadMap, &nameLabel, &profileName, &optionLabel, &resolution,
              &seconds, &threads, &stringed, &start, &pause, &cancel, &retry, &registerPreset, &bar, &log, &report})
         addAndMakeVisible(c);
+    // The job outlives the editor: show the last result again after reopening the window.
+    auto& job = processor.measurement();
+    if (!job.isRunning() && !job.reports().empty()) report.setText(fromUtf8(job.qualityReport()));
     startTimerHz(8);
 }
 
