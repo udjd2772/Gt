@@ -1,0 +1,22 @@
+name: windows-release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: ./scripts/build.ps1 -Preset windows-release
+      - name: Validate
+        run: ./scripts/validate.ps1
+      - name: Package
+        run: ./scripts/package.ps1
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/SFIM-windows-x64.zip --draft --title "${{ github.ref_name }}" --generate-notes
