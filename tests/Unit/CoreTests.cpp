@@ -337,3 +337,13 @@ TEST(Unit, ExplainsContainerOnlyLibraries) {
     CHECK(!scanLibrary(dir, out, warnings, err));
     CHECK(err.find(".nkx") != std::string::npos);
 }
+
+TEST(Unit, ReportsSfzSamplesThatAreMissing) {
+    const std::string dir = tempDir("sfzmissing");
+    writeFile(dir + "/a.sfz", "<region> sample=samples/c4.wav key=60\n");
+    std::vector<SampleRef> out;
+    std::vector<std::string> warnings;
+    std::string err;
+    CHECK(scanLibrary(dir, out, warnings, err));
+    CHECK(!warnings.empty() && warnings.front().find("do not exist") != std::string::npos);
+}

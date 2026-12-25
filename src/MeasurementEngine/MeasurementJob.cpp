@@ -18,7 +18,7 @@ bool MeasurementJob::start(std::vector<SampleRef> s, AnalysisSettings cfg, std::
     keysResolved = false;
     {
         std::lock_guard lock(mutex);
-        measured.clear(); releases.clear(); pedals.clear(); messages.clear(); failed.clear(); haveProfile = false;
+        measured.clear(); releases.clear(); pedals.clear(); messages.clear(); failed.clear(); reasons.clear(); rejection.clear(); haveProfile = false;
     }
     std::vector<size_t> all(samples.size());
     for (size_t i = 0; i < all.size(); ++i) all[i] = i;
@@ -30,7 +30,7 @@ bool MeasurementJob::retryFailed() {
     if (running.load()) return false;
     wait();
     std::vector<size_t> todo;
-    { std::lock_guard lock(mutex); todo.swap(failed); }
+    { std::lock_guard lock(mutex); todo.swap(failed); reasons.clear(); rejection.clear(); }
     if (todo.empty()) return false;
     launch(std::move(todo));
     return true;
@@ -147,8 +147,14 @@ void MeasurementJob::worker() {
         }
         if (!ok) {
             log("FAILED " + ref.path + ": " + error);
+            // Loader messages end in the path; drop it so identical causes are counted together.
+            std::string reason = error.empty() ? "unknown error" : error;
+            if (const auto at = reason.find(ref.path); at != std::string::npos) reason.erase(at);
+            while (!reason.empty() && (reason.back() == ' ' || reason.back() == ':')) reason.pop_back();
             std::lock_guard lock(mutex);
             failed.push_back(index);
+            auto& entry = reasons[reason];
+            if (entry.first++ == 0) entry.second = ref.path;
         }
         done.fetch_add(1);
     }
@@ -163,7 +169,11 @@ void MeasurementJob::assemble() {
     std::lock_guard lock(mutex);
     haveProfile = false;
     qualityWarnings.clear();
-    if (measured.empty()) { messages.push_back("no note could be measured"); return; }
+    if (measured.empty()) {
+        rejection = "no note could be measured (" + std::to_string(failed.size()) + " files failed)";
+        messages.push_back(rejection);
+        return;
+    }
     std::sort(measured.begin(), measured.end(), [](const auto& a, const auto& b) {
         if (a.model.midi != b.model.midi) return a.model.midi < b.model.midi;
         if (a.model.velocity != b.model.velocity) return a.model.velocity < b.model.velocity;
@@ -255,7 +265,7 @@ void MeasurementJob::assemble() {
 
     p.sortNotes();
     std::string error;
-    if (!p.validate(error)) { messages.push_back("profile rejected: " + error); return; }
+    if (!p.validate(error)) { rejection = "profile rejected: " + error; messages.push_back(rejection); return; }
     profile = std::move(p);
     haveProfile = true;
     messages.push_back("profile ready: " + std::to_string(profile.notes.size()) + " note models");
@@ -275,9 +285,20 @@ std::vector<NoteReport> MeasurementJob::reports() const {
     return r;
 }
 
-std::string MeasurementJob::qualityReport() const {
+std::string MeasurementJob::failureSummary() const {
     std::lock_guard lock(mutex);
     std::ostringstream o;
+    if (!rejection.empty()) o << rejection << "\n";
+    for (const auto& [reason, entry] : reasons)
+        o << "  " << entry.first << " x " << reason << "\n      e.g. " << entry.second << "\n";
+    return o.str();
+}
+
+std::string MeasurementJob::qualityReport() const {
+    const std::string failures = failureSummary(); // takes the lock itself
+    std::lock_guard lock(mutex);
+    std::ostringstream o;
+    if (!failures.empty()) o << "WHY FILES FAILED\n" << failures << "\n";
     o << "Measured notes: " << measured.size() << "   failed files: " << failed.size() << "\n";
     if (haveProfile) o << "Mean confidence: " << profile.qualityScore << "   body modes: " << profile.body.size() << "\n";
     for (const auto& w : qualityWarnings) o << "* " << w << "\n";

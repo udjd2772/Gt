@@ -319,6 +319,13 @@ bool scanLibrary(const std::string& directory, std::vector<SampleRef>& out, std:
         for (const auto& p : audio) out.push_back(mappingFromFileName(str(p)));
         assignLayerRanges(out);
     }
+    size_t missing = 0;
+    std::string firstMissing;
+    for (const auto& s : out)
+        if (!fs::is_regular_file(u8p(s.path), ec) && missing++ == 0) firstMissing = s.path;
+    if (missing > 0) // most often an SFZ copied without its sample folder
+        warnings.insert(warnings.begin(), std::to_string(missing) + " of " + std::to_string(out.size())
+                        + " samples listed in the SFZ do not exist on disk, e.g. " + firstMissing);
     if (vendorFiles)
         warnings.push_back("Kontakt instrument/container files (.nki, .nkx, .nkc) are not read: map the loose NCW/WAV samples instead");
     if (out.empty()) {

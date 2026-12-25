@@ -2,6 +2,7 @@
 #include "MeasurementEngine/Analyzer.h"
 #include <atomic>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -25,6 +26,8 @@ public:
     float progress() const { return total ? float(done.load()) / float(total) : 0.0f; }
     int failedCount() const;
     std::vector<std::string> takeLog();
+    /** Why files failed: one line per distinct reason, with a count and an example. Empty if none failed. */
+    std::string failureSummary() const;
     /** Valid after completion: returns false if no note could be measured. */
     bool result(InstrumentProfile&) const;
     std::vector<NoteReport> reports() const;
@@ -51,6 +54,8 @@ private:
     std::vector<NoiseMeasurement> releases, pedals;
     std::vector<std::string> messages;
     std::vector<std::string> qualityWarnings;
+    std::map<std::string, std::pair<int, std::string>> reasons; ///< reason -> count, example file
+    std::string rejection;
     InstrumentProfile profile;
     bool haveProfile = false;
     size_t next = 0, total = 0;

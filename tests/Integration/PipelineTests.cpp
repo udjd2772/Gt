@@ -61,6 +61,8 @@ TEST(Integration, FailedFilesAreReportedAndRetryable) {
     CHECK(job.failedCount() == 1);
     InstrumentProfile p;
     CHECK(!job.result(p));
+    CHECK(job.failureSummary().find("no note could be measured") != std::string::npos);
+    CHECK(job.failureSummary().find("1 x ") != std::string::npos);
     CHECK(job.retryFailed());
     job.wait();
     CHECK(job.failedCount() == 1);

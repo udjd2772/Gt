@@ -43,11 +43,18 @@ MeasurementPanel::MeasurementPanel(Processor& p) : processor(p), table("samples"
         job.pause(!job.isPaused());
     };
     cancel.onClick = [this] { processor.measurement().cancel(); };
-    retry.onClick = [this] { processor.measurement().retryFailed(); };
+    retry.onClick = [this] { if (processor.measurement().retryFailed()) wasRunning = true; };
     registerPreset.onClick = [this] {
         InstrumentProfile profile;
         std::string error;
-        if (!processor.measurement().result(profile)) { log.insertTextAtCaret("No measured profile yet\n"); return; }
+        auto& job = processor.measurement();
+        log.moveCaretToEnd();
+        if (job.isRunning()) { log.insertTextAtCaret("Still measuring: wait for it to finish\n"); return; }
+        if (!job.result(profile)) {
+            const auto why = job.failureSummary();
+            log.insertTextAtCaret("No measured profile. " + (why.empty() ? juce::String("Press Start first.\n") : fromUtf8(why)));
+            return;
+        }
         if (!processor.presets().add(profile, error)) { log.insertTextAtCaret(fromUtf8(error) + "\n"); return; }
         processor.loadProfile(profile);
         log.insertTextAtCaret("Registered and loaded: " + fromUtf8(profile.name) + "\n");
@@ -141,6 +148,8 @@ void MeasurementPanel::startMeasurement() {
     report.clear();
     if (!processor.measurement().start(samples, s, profileName.getText().trim().toStdString(), makeJuceAudioLoader()))
         log.insertTextAtCaret("A measurement is already running\n");
+    else
+        wasRunning = true; // a job that fails instantly must still produce its report
 }
 
 void MeasurementPanel::timerCallback() {
@@ -148,7 +157,13 @@ void MeasurementPanel::timerCallback() {
     const bool running = job.isRunning();
     progress = job.progress();
     for (const auto& m : job.takeLog()) { log.moveCaretToEnd(); log.insertTextAtCaret(fromUtf8(m) + "\n"); }
-    if (wasRunning && !running) report.setText(fromUtf8(job.qualityReport()));
+    if (wasRunning && !running) {
+        report.setText(fromUtf8(job.qualityReport()));
+        InstrumentProfile profile;
+        log.moveCaretToEnd();
+        log.insertTextAtCaret(job.result(profile) ? juce::String("Done: press Register preset\n")
+                                                  : "Finished WITHOUT a profile:\n" + fromUtf8(job.failureSummary()));
+    }
     wasRunning = running;
     start.setEnabled(!running);
     choose.setEnabled(!running);
