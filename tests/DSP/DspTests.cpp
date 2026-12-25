@@ -116,3 +116,30 @@ TEST(DSP, HarderHammerIsBrighter) {
     CHECK(hard.response(2500) > soft.response(2500));
     CHECK_NEAR(hard.response(0), 1.0, 1e-9);
 }
+
+TEST(DSP, BaselineKernelMatchesReferenceResonators) {
+    constexpr int lanes = 24, n = 64; // three groups of kSimd: accumulation wraps
+    auto st = std::make_unique<PartialState>();
+    *st = PartialState{};
+    for (int i = 0; i < lanes; ++i) {
+        const float w = 0.02f + 0.05f * float(i);
+        st->c[i] = 1.0f; st->s[i] = 0.0f;
+        st->rc[i] = std::cos(w); st->rs[i] = std::sin(w);
+        st->e1[i] = 0.02f; st->e2[i] = 0.01f;
+        st->d1[i] = 0.999f; st->d2[i] = 0.9999f;
+        st->gl[i] = 0.7f; st->gr[i] = 0.3f;
+    }
+    alignas(32) float l[n * kSimd] = {}, r[n * kSimd] = {};
+    renderPartialsScalar(*st, lanes, l, r, n);
+    for (int k = 0; k < n; ++k)
+        for (int j = 0; j < kSimd; ++j) {
+            double wantL = 0, wantR = 0;
+            for (int i = j; i < lanes; i += kSimd) {
+                const double w = 0.02f + 0.05f * float(i);
+                const double y = (0.02 * std::pow(double(0.999f), k) + 0.01 * std::pow(double(0.9999f), k)) * std::sin(w * k);
+                wantL += y * 0.7f; wantR += y * 0.3f;
+            }
+            CHECK_NEAR(l[k * kSimd + j], wantL, 1e-5);
+            CHECK_NEAR(r[k * kSimd + j], wantR, 1e-5);
+        }
+}

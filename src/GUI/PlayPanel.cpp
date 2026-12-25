@@ -80,7 +80,7 @@ void PlayPanel::timerCallback() {
     const auto m = processor.lastMidiMessage();
     juce::String s;
     s << "CPU " << juce::String(processor.cpuLoad() * 100.0, 1) << "%   Voices " << processor.engine.activeVoices()
-      << " / " << processor.engine.polyphony() << "   " << (processor.engine.usingAvx2() ? "AVX2" : "Scalar")
+      << " / " << processor.engine.polyphony() << "   " << (processor.engine.usingAvx2() ? "AVX2" : "SSE2")
       << " + " << processor.engine.workers() << " workers   Audio "
       << (processor.getSampleRate() > 0 ? juce::String(processor.getSampleRate(), 0) + " Hz / " + juce::String(processor.getBlockSize()) : juce::String("stopped"))
       << "   MIDI " << (midiHold > 0 ? "* " : "- ")

@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
                     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                     sum += ms; worst = std::max(worst, ms); voiceSum += e->activeVoices();
                 }
-                std::printf("%-7s %-6d %-7d %-7d %9.3f %9.3f %8.1f%%\n", avx ? "avx2" : "scalar", poly, int(voiceSum / blocks),
+                std::printf("%-7s %-6d %-7d %-7d %9.3f %9.3f %8.1f%%\n", avx ? "avx2" : "sse2", poly, int(voiceSum / blocks),
                             e->workers(), sum / blocks, worst, 100.0 * sum / blocks / (1000.0 * block / sr));
             }
         }
