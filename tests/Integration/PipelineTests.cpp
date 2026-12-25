@@ -75,3 +75,38 @@ TEST(Integration, CancelWhilePaused) {
     job.wait();
     CHECK(!job.isRunning());
 }
+
+TEST(Integration, DetectsOctaveConventionAndUnnamedKeys) {
+    const auto lib = tempDir("conventions");
+    const auto truth = knownInstrument();
+    std::string err;
+    const auto renderKey = [&](int key, const std::string& name) {
+        auto e = std::make_unique<Engine>();
+        Engine::Options o; o.workerThreads = 0;
+        e->prepare(o);
+        makeDry(*e);
+        e->setProfile(std::make_unique<InstrumentProfile>(truth));
+        const auto audio = toAudio(render(*e, 2.0, 48000, {MidiEvent::noteOn(key, 100, 240)}), 48000);
+        CHECK(writeWav(lib + "/" + name, audio, err));
+    };
+    renderKey(48, "Keys_C2_v100.wav"); // this library calls middle C "C3"
+    renderKey(52, "Keys_E2_v100.wav");
+    renderKey(60, "Keys_C3_v100.wav");
+    renderKey(67, "take seven.wav");   // no key in the name at all
+    std::vector<SampleRef> samples;
+    std::vector<std::string> warnings;
+    CHECK(scanLibrary(lib, samples, warnings, err));
+    CHECK(samples.size() == 4);
+
+    MeasurementJob job;
+    AnalysisSettings cfg;
+    cfg.threads = 3;
+    CHECK(job.start(samples, cfg, "Conventions"));
+    job.wait();
+    CHECK(job.failedCount() == 0);
+    InstrumentProfile p;
+    CHECK(job.result(p));
+    std::vector<int> keys;
+    for (const auto& n : p.notes) keys.push_back(n.midi);
+    CHECK((keys == std::vector<int>{48, 52, 60, 67}));
+}

@@ -33,6 +33,7 @@ public:
 private:
     void launch(std::vector<size_t> todo);
     void worker();
+    void resolveKeys();
     void assemble();
     void log(const std::string&);
 
@@ -42,6 +43,8 @@ private:
     AudioLoader loader;
 
     mutable std::mutex mutex;
+    std::mutex keyMutex;
+    bool keysResolved = false;
     std::condition_variable cv;
     std::vector<size_t> queue, failed;
     std::vector<SampleAnalysis> measured;

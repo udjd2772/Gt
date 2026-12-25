@@ -11,6 +11,7 @@ struct SampleRef {
     int roundRobin = 0;
     bool release = false;      ///< key-off sample
     bool pedal = false;        ///< pedal noise sample
+    bool keyFromName = false;  ///< key came from a note name, whose octave convention varies
     std::string mic;           ///< microphone/perspective tag, if detected
 };
 

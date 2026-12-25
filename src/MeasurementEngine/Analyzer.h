@@ -11,6 +11,7 @@ struct AnalysisSettings {
     int maxPartials = kMaxPartials;
     int threads = 0;             ///< 0 = automatic
     bool stringedKeyboard = true;///< assume piano string layout for unison count
+    bool detectKeys = true;      ///< find missing keys and octave convention from the audio
 };
 
 struct NoteReport {
@@ -33,6 +34,9 @@ struct SampleAnalysis {
 };
 
 inline constexpr int kBodyGridSize = 160; ///< 50 Hz upward, 24 points per octave
+
+/** Fundamental as a (fractional) MIDI note number, or a negative value if nothing periodic is found. */
+double estimateMidiPitch(const AudioData&);
 
 /** Measures one note. Returns false (with error) if nothing reliable can be extracted. */
 bool analyzeNote(const AudioData&, const SampleRef&, const AnalysisSettings&, SampleAnalysis&, std::string& error);

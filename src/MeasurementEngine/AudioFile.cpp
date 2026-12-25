@@ -1,5 +1,7 @@
 #include "MeasurementEngine/AudioFile.h"
 #include <algorithm>
+#include <array>
+#include <cstdlib>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -52,6 +54,100 @@ bool decode(const uint8_t* d, size_t bytes, int channels, int bits, bool isFloat
     }
     return frames > 0;
 }
+
+/**
+    Kontakt's lossless "NCW" compressed wave (unencrypted files). Written from the
+    interoperability notes of github.com/monomadic/ncw: a 120 byte header, a block
+    offset table, then per 512-frame block one delta or raw packed sub-block per channel.
+*/
+bool isNcw(const uint8_t* f) {
+    return f[0] == 0x01 && f[1] == 0xA8 && f[2] == 0x9E && f[3] == 0xD6 && (f[4] == 0x30 || f[4] == 0x31)
+        && f[5] == 0x01 && f[6] == 0 && f[7] == 0;
+}
+
+bool decodeNcw(const std::vector<uint8_t>& f, AudioData& out) {
+    constexpr size_t kHeader = 120, kBlock = 512;
+    if (f.size() < kHeader) return false;
+    const int channels = static_cast<int>(readUint(&f[8], 2, false));
+    const int bits = static_cast<int>(readUint(&f[10], 2, false));
+    const double rate = readUint(&f[12], 4, false);
+    const uint64_t frames = readUint(&f[16], 4, false);
+    const uint64_t table = readUint(&f[20], 4, false), data = readUint(&f[24], 4, false), dataSize = readUint(&f[28], 4, false);
+    const uint64_t blocks = (frames + kBlock - 1) / kBlock;
+    if (channels < 1 || channels > 32 || (bits != 8 && bits != 16 && bits != 24 && bits != 32)
+        || !(rate >= 8000 && rate <= 768000) || frames == 0 || frames * static_cast<uint64_t>(channels) > (1u << 28)
+        || table < kHeader || data < table || data - table != (blocks + 1) * 4 || data > f.size() || dataSize > f.size() - data)
+        return false;
+    // Every sub-block occupies at least 16 + 128 bytes, so a tiny file cannot claim a huge length.
+    if (blocks * static_cast<uint64_t>(channels) * (16 + 128) > dataSize) return false;
+
+    out.sampleRate = rate;
+    out.channels.assign(static_cast<size_t>(channels), std::vector<float>(static_cast<size_t>(frames)));
+    std::vector<std::array<uint32_t, kBlock>> block(static_cast<size_t>(channels));
+    std::vector<char> isFloat(static_cast<size_t>(channels));
+    const float scale = 1.0f / static_cast<float>(uint64_t{1} << (bits - 1));
+    for (uint64_t b = 0; b < blocks; ++b) {
+        size_t pos = readUint(&f[table + b * 4], 4, false);
+        const size_t end = readUint(&f[table + (b + 1) * 4], 4, false);
+        if (end > dataSize || pos > end) return false;
+        bool midSide = false;
+        for (int c = 0; c < channels; ++c) {
+            if (end - pos < 16) return false;
+            const uint8_t* h = &f[data + pos];
+            if (h[0] != 0x16 || h[1] != 0x0C || h[2] != 0x9A || h[3] != 0x3E) return false;
+            uint32_t value = readUint(h + 4, 4, false);
+            const int width = static_cast<int16_t>(readUint(h + 8, 2, false));
+            const uint32_t flags = readUint(h + 10, 2, false);
+            const int n = std::abs(width);
+            // Widths 0 and 1 are not part of the format as far as it is understood.
+            if (n < 2 || n > 32 || end - pos - 16 < static_cast<size_t>(n) * kBlock / 8) return false;
+            if (c == 0) midSide = (flags & 1) != 0;
+            isFloat[static_cast<size_t>(c)] = (flags & 2) != 0;
+            const uint8_t* p = h + 16;
+            const uint64_t mask = (uint64_t{1} << n) - 1;
+            uint64_t acc = 0;
+            int have = 0;
+            for (size_t i = 0; i < kBlock; ++i) {
+                while (have < n) { acc |= static_cast<uint64_t>(*p++) << have; have += 8; }
+                uint32_t v = static_cast<uint32_t>(acc & mask);
+                acc >>= n;
+                have -= n;
+                if (n < 32 && (v & (1u << (n - 1)))) v |= ~static_cast<uint32_t>(mask); // sign extend
+                if (width > 0) { block[static_cast<size_t>(c)][i] = value; value += v; } // delta coded
+                else block[static_cast<size_t>(c)][i] = v;
+            }
+            pos += 16 + static_cast<size_t>(n) * kBlock / 8;
+        }
+        if (midSide && channels != 2) return false;
+        const size_t first = static_cast<size_t>(b) * kBlock;
+        const size_t count = std::min<size_t>(kBlock, static_cast<size_t>(frames) - first);
+        for (size_t i = 0; i < count; ++i) {
+            if (midSide) {
+                uint32_t& m = block[0][i];
+                uint32_t& s = block[1][i];
+                if (isFloat[0]) {
+                    float fm, fs;
+                    std::memcpy(&fm, &m, 4);
+                    std::memcpy(&fs, &s, 4);
+                    const float l = fm + fs, r = fm - fs;
+                    std::memcpy(&m, &l, 4);
+                    std::memcpy(&s, &r, 4);
+                } else {
+                    const uint32_t l = m + s, r = m - s;
+                    m = l;
+                    s = r;
+                }
+            }
+            for (size_t c = 0; c < static_cast<size_t>(channels); ++c) {
+                float v;
+                if (isFloat[c]) std::memcpy(&v, &block[c][i], 4);
+                else v = static_cast<float>(static_cast<int32_t>(block[c][i])) * scale;
+                out.channels[c][first + i] = std::isfinite(v) ? v : 0.0f;
+            }
+        }
+    }
+    return true;
+}
 } // namespace
 
 bool loadWavOrAiff(const std::string& path, AudioData& out, std::string& error) {
@@ -67,7 +163,12 @@ bool loadWavOrAiff(const std::string& path, AudioData& out, std::string& error) 
     const bool wav = (rf64 || !std::memcmp(f.data(), "RIFF", 4)) && !std::memcmp(f.data() + 8, "WAVE", 4);
     const bool aifc = !std::memcmp(f.data(), "FORM", 4) && !std::memcmp(f.data() + 8, "AIFC", 4);
     const bool aiff = aifc || (!std::memcmp(f.data(), "FORM", 4) && !std::memcmp(f.data() + 8, "AIFF", 4));
-    if (!wav && !aiff) { error = "not a WAV or AIFF file: " + path; return false; }
+    if (isNcw(f.data())) {
+        if (decodeNcw(f, out)) return true;
+        error = "damaged, encrypted or unsupported NCW file: " + path;
+        return false;
+    }
+    if (!wav && !aiff) { error = "not a WAV, AIFF or NCW file: " + path; return false; }
 
     int channels = 0, bits = 0, format = 1;
     double rate = 0;

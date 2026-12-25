@@ -9,7 +9,13 @@ AudioLoader makeJuceAudioLoader() {
         juce::AudioFormatManager formats; // one per call: decoder threads stay independent
         formats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-        if (reader == nullptr) return loadWavOrAiff(path, out, error);
+        if (reader == nullptr) { // NCW and layouts JUCE does not open
+            if (!loadWavOrAiff(path, out, error)) return false;
+            const auto limit = static_cast<size_t>(out.sampleRate * 60);
+            for (auto& c : out.channels)
+                if (c.size() > limit) c.resize(limit);
+            return true;
+        }
         if (reader->numChannels < 1 || reader->numChannels > 32 || reader->lengthInSamples <= 0) {
             error = "unsupported audio layout";
             return false;

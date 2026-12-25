@@ -189,6 +189,43 @@ double beatFrequency(const Envelope& e, double floorDb) {
 
 } // namespace
 
+// YIN (cumulative mean normalised difference): robust against a weak fundamental.
+double estimateMidiPitch(const AudioData& audio) {
+    if (audio.frames() == 0 || audio.sampleRate < 8000) return -1;
+    const double sr = audio.sampleRate;
+    const std::vector<float> x = audio.mono();
+    const size_t onset = findOnset(x);
+    if (onset >= x.size()) return -1;
+    size_t start = onset + static_cast<size_t>(0.05 * sr);
+    size_t maxLag = static_cast<size_t>(sr / 25.0);
+    if (start + 2 * maxLag > x.size()) start = onset;
+    if (start + 2 * maxLag > x.size()) maxLag = (x.size() - start) / 2;
+    const size_t window = maxLag, minLag = std::max<size_t>(2, static_cast<size_t>(sr / 4500.0));
+    if (maxLag <= minLag + 2) return -1;
+    std::vector<double> d(maxLag + 1, 1.0);
+    double running = 0;
+    for (size_t lag = 1; lag <= maxLag; ++lag) {
+        double sum = 0;
+        for (size_t i = 0; i < window; ++i) {
+            const double e = double(x[start + i]) - double(x[start + i + lag]);
+            sum += e * e;
+        }
+        running += sum;
+        d[lag] = running > 0 ? sum * double(lag) / running : 1.0;
+    }
+    size_t best = 0;
+    for (size_t lag = minLag; lag < maxLag; ++lag)
+        if (d[lag] < 0.2) {
+            while (lag + 1 < maxLag && d[lag + 1] < d[lag]) ++lag;
+            best = lag;
+            break;
+        }
+    if (best == 0) return -1;
+    const double l = d[best - 1], m = d[best], r = d[best + 1], den = l - 2 * m + r;
+    const double lag = double(best) + (den != 0 ? std::clamp(0.5 * (l - r) / den, -0.5, 0.5) : 0.0);
+    return hzToMidi(sr / lag);
+}
+
 bool analyzeNote(const AudioData& audio, const SampleRef& ref, const AnalysisSettings& cfg, SampleAnalysis& out, std::string& error) {
     if (audio.frames() == 0 || audio.sampleRate < 8000) { error = "empty audio"; return false; }
     const double sr = audio.sampleRate;

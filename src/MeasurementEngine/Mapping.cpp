@@ -23,7 +23,7 @@ int toInt(const std::string& s, int fallback) {
 }
 bool isAudio(const fs::path& p) {
     const auto e = lower(str(p.extension()));
-    return e == ".wav" || e == ".rf64" || e == ".aif" || e == ".aiff" || e == ".aifc" || e == ".flac" || e == ".ogg";
+    return e == ".ncw" || e == ".wav" || e == ".rf64" || e == ".aif" || e == ".aiff" || e == ".aifc" || e == ".flac" || e == ".ogg";
 }
 /** Reads an SFZ file, expanding #define and #include (paths are relative to the main file). */
 class SfzPreprocessor {
@@ -126,6 +126,7 @@ int parseNoteName(const std::string& t) {
     int semitone = base[letter - 'a'];
     if (t[i] == '#') { ++semitone; ++i; }
     else if (t[i] == 'b' && t.size() > i + 1) { --semitone; ++i; }
+    else if ((t[i] == 's' || t[i] == 'S') && t.size() > i + 1 && std::string("cdfga").find(letter) != std::string::npos) { ++semitone; ++i; } // "Cs3"
     const int octave = toInt(t.substr(i), -100);
     if (octave < -1 || octave > 9) return -1;
     const int midi = (octave + 1) * 12 + semitone;
@@ -141,19 +142,37 @@ SampleRef mappingFromFileName(const std::string& path) {
         if (c == '_' || c == ' ' || c == '.' || c == '(' || c == ')') tokens.emplace_back();
         else tokens.back() += c;
     }
-    const auto consider = [&r](const std::string& token) {
+    static const char* const dynamics[] = {"ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"};
+    bool nextIsRoundRobin = false;
+    const auto digits = [](const std::string& t) { return toInt(t, -1); };
+    const auto velocity = [&r](int v) { r.loVel = r.hiVel = v <= 16 ? -v : std::min(v, 127); }; // small = layer index
+    const auto consider = [&](const std::string& token) {
         const std::string l = lower(token);
         if (l.empty()) return;
+        if (nextIsRoundRobin) {
+            nextIsRoundRobin = false;
+            if (digits(l) > 0) { r.roundRobin = digits(l) - 1; return; }
+        }
+        for (const char* prefix : {"velocity", "vel"})
+            if (l.rfind(prefix, 0) == 0 && digits(l.substr(std::string(prefix).size())) >= 0) {
+                velocity(digits(l.substr(std::string(prefix).size())));
+                return;
+            }
         if (l == "rel" || l == "release" || l == "keyoff") r.release = true;
         else if (l.rfind("pedal", 0) == 0) r.pedal = true;
         else if (l == "close" || l == "ambient" || l == "room" || l == "player") r.mic = l;
-        else if (l.rfind("rr", 0) == 0) r.roundRobin = std::max(0, toInt(l.substr(2), 1) - 1);
-        else if (l.rfind("vl", 0) == 0 && toInt(l.substr(2), -1) >= 0) r.loVel = r.hiVel = -toInt(l.substr(2), 1); // layer index
-        else if (l[0] == 'v' && toInt(l.substr(1), -1) >= 0) {
-            const int v = toInt(l.substr(1), 64);
-            r.loVel = r.hiVel = v <= 16 ? -v : std::min(v, 127);
-        } else if (l.rfind("midi", 0) == 0 && toInt(l.substr(4), -1) >= 0) r.midi = toInt(l.substr(4), -1);
-        else if (parseNoteName(token) >= 0 && r.midi < 0) r.midi = parseNoteName(token);
+        else if (l == "rr" || l == "round") nextIsRoundRobin = true;
+        else if (l.rfind("rr", 0) == 0) r.roundRobin = std::max(0, digits(l.substr(2)) - 1);
+        else if (l.rfind("round", 0) == 0 && digits(l.substr(5)) > 0) r.roundRobin = digits(l.substr(5)) - 1;
+        else if (l.rfind("vl", 0) == 0 && digits(l.substr(2)) >= 0) r.loVel = r.hiVel = -digits(l.substr(2)); // layer index
+        else if (l[0] == 'v' && digits(l.substr(1)) >= 0) velocity(digits(l.substr(1)));
+        else if (l.rfind("midi", 0) == 0 && digits(l.substr(4)) >= 0) r.midi = digits(l.substr(4));
+        else if (parseNoteName(token) >= 0 && r.midi < 0) { r.midi = parseNoteName(token); r.keyFromName = true; }
+        else if (r.keyFromName && l.size() >= 2 && digits(l) >= 16 && digits(l) <= 127 && r.loVel == 1 && r.hiVel == 127)
+            velocity(digits(l)); // "C3_100"
+        else
+            for (int i = 0; i < 8; ++i)
+                if (l == dynamics[i]) r.loVel = r.hiVel = -(i + 1); // ranked per key later
     };
     for (const auto& t : tokens) {
         // "A0-v3" style: split on '-' unless it is a negative octave ("C-1").
@@ -208,6 +227,7 @@ bool parseSfz(const std::string& sfzPath, std::vector<SampleRef>& out, std::vect
             return n != -1000 ? n : (parseNoteName(it->second) >= 0 ? parseNoteName(it->second) : fallback);
         };
         const int single = key("key", -1);
+        if (all.count("key") || all.count("pitch_keycenter") || all.count("lokey")) r.keyFromName = false;
         r.midi = key("pitch_keycenter", single >= 0 ? single : key("lokey", r.midi));
         if (r.midi >= 0) // offsets declared under <control> shift every key
             r.midi += toInt(control["note_offset"], 0) + 12 * toInt(control["octave_offset"], 0);
@@ -266,11 +286,16 @@ bool scanLibrary(const std::string& directory, std::vector<SampleRef>& out, std:
     std::error_code ec;
     if (!fs::is_directory(u8p(directory), ec)) { error = "not a folder: " + directory; return false; }
     std::vector<fs::path> audio, sfz;
+    bool vendorFiles = false;
     for (fs::recursive_directory_iterator it(u8p(directory), fs::directory_options::skip_permission_denied, ec), end;
          it != end && !ec; it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
         if (isAudio(it->path())) audio.push_back(it->path());
         else if (lower(str(it->path().extension())) == ".sfz") sfz.push_back(it->path());
+        else {
+            const auto ext = lower(str(it->path().extension()));
+            vendorFiles = vendorFiles || ext == ".nki" || ext == ".nkx" || ext == ".nkc";
+        }
         if (audio.size() > 50000) { warnings.push_back("file limit reached (50000)"); break; }
     }
     std::sort(audio.begin(), audio.end());
@@ -294,9 +319,16 @@ bool scanLibrary(const std::string& directory, std::vector<SampleRef>& out, std:
         for (const auto& p : audio) out.push_back(mappingFromFileName(str(p)));
         assignLayerRanges(out);
     }
-    if (out.empty()) { error = "no supported audio files (WAV, AIFF, FLAC, OGG, SFZ) found. Encrypted vendor formats cannot be read."; return false; }
+    if (vendorFiles)
+        warnings.push_back("Kontakt instrument/container files (.nki, .nkx, .nkc) are not read: map the loose NCW/WAV samples instead");
+    if (out.empty()) {
+        error = vendorFiles
+            ? "only Kontakt instrument/container files found. Samples packed in .nkx or encrypted libraries cannot be read."
+            : "no supported audio files (WAV, AIFF, NCW, FLAC, OGG, SFZ) found. Encrypted vendor formats cannot be read.";
+        return false;
+    }
     for (const auto& s : out)
-        if (s.midi < 0 && !s.pedal) warnings.push_back("needs manual key mapping: " + str(u8p(s.path).filename()));
+        if (s.midi < 0 && !s.pedal) warnings.push_back("no key in name, will be detected from the audio: " + str(u8p(s.path).filename()));
     return true;
 }
 
@@ -326,6 +358,7 @@ bool loadMappingCsv(const std::string& path, std::vector<SampleRef>& out, std::s
         for (auto& x : c) std::getline(ss, x, ',');
         std::getline(ss, s.path);
         s.midi = toInt(c[0], -2); s.loVel = toInt(c[1], 0); s.hiVel = toInt(c[2], 0);
+        s.keyFromName = false; // a saved mapping is taken literally
         s.roundRobin = toInt(c[3], 0); s.release = c[4] == "1"; s.pedal = c[5] == "1"; s.mic = c[6];
         if (s.midi < -1 || s.midi > 127 || s.loVel < 1 || s.hiVel > 127 || s.loVel > s.hiVel || s.path.empty()) {
             error = "invalid mapping at line " + std::to_string(row);

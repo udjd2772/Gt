@@ -115,7 +115,7 @@ void MeasurementPanel::applyMapping() {
         if (key.isNotEmpty()) {
             const int named = parseNoteName(key.toStdString());
             const int midi = named >= 0 ? named : (key.containsOnly("0123456789") ? key.getIntValue() : -1);
-            if (midi >= 0 && midi <= 127) s.midi = midi;
+            if (midi >= 0 && midi <= 127) { s.midi = midi; s.keyFromName = false; }
         }
         if (loField.getText().isNotEmpty()) s.loVel = juce::jlimit(1, 127, loField.getText().getIntValue());
         if (hiField.getText().isNotEmpty()) s.hiVel = juce::jlimit(s.loVel, 127, hiField.getText().getIntValue());
@@ -172,7 +172,7 @@ void MeasurementPanel::paintCell(juce::Graphics& g, int row, int column, int w, 
     const auto& s = samples[size_t(row)];
     juce::String text;
     switch (column) {
-        case 1: text = s.midi >= 0 ? juce::MidiMessage::getMidiNoteName(s.midi, true, true, 4) : juce::String("?"); break;
+        case 1: text = s.midi >= 0 ? juce::MidiMessage::getMidiNoteName(s.midi, true, true, 4) : juce::String(s.release || s.pedal ? "-" : "auto"); break;
         case 2: text = juce::String(s.loVel); break;
         case 3: text = juce::String(s.hiVel); break;
         case 4: text = juce::String(s.roundRobin + 1); break;

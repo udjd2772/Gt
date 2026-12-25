@@ -240,3 +240,100 @@ TEST(Unit, LoadsRf64Wave) {
     CHECK(d.frames() == 8);
     CHECK_NEAR(d.channels[0][7], 0.5, 1e-6);
 }
+
+namespace {
+// Minimal NCW writer: one sub-block per channel per 512 frames. width > 0 stores deltas, width < 0 raw values.
+std::string makeNcw(const std::vector<std::vector<int32_t>>& stored, int bits, size_t frames, int width, int flags) {
+    const size_t blocks = (frames + 511) / 512, n = size_t(std::abs(width));
+    std::string table, data;
+    for (size_t b = 0; b < blocks; ++b) {
+        table += le(data.size(), 4);
+        for (const auto& ch : stored) {
+            const auto at = [&](size_t i) { const size_t k = b * 512 + i; return k < ch.size() ? uint32_t(ch[k]) : 0u; };
+            data += std::string("\x16\x0C\x9A\x3E", 4) + le(at(0), 4) + le(uint16_t(width), 2) + le(uint64_t(flags), 2) + le(0, 4);
+            uint64_t acc = 0;
+            int have = 0;
+            for (size_t i = 0; i < 512; ++i) {
+                const uint32_t v = width < 0 ? at(i) : (i < 511 ? at(i + 1) - at(i) : 0u);
+                acc |= (uint64_t(v) & ((uint64_t(1) << n) - 1)) << have;
+                have += int(n);
+                while (have >= 8) { data += char(acc & 255); acc >>= 8; have -= 8; }
+            }
+        }
+    }
+    table += le(data.size(), 4);
+    return std::string("\x01\xA8\x9E\xD6\x31\x01\x00\x00", 8) + le(stored.size(), 2) + le(uint64_t(bits), 2) + le(48000, 4)
+        + le(frames, 4) + le(120, 4) + le(120 + table.size(), 4) + le(data.size(), 4) + std::string(88, '\0') + table + data;
+}
+}
+
+TEST(Unit, LoadsNcwDeltaRawAndMidSide) {
+    const std::string dir = tempDir("ncw");
+    const size_t frames = 700;
+    std::vector<int32_t> a(frames), b(frames);
+    for (size_t i = 0; i < frames; ++i) { a[i] = int32_t(i % 97) * 50 - 2000; b[i] = int32_t(i % 31) - 15; }
+    for (const int width : {16, -16}) {
+        for (const int midSide : {0, 1}) {
+            AudioData d;
+            std::string err;
+            CHECK(loadWavOrAiff(writeFile(dir + "/a.ncw", makeNcw({a, b}, 16, frames, width, midSide)), d, err));
+            CHECK(d.frames() == frames && d.channels.size() == 2);
+            for (const size_t i : {size_t(0), size_t(511), size_t(512), frames - 1}) {
+                const int32_t l = midSide ? a[i] + b[i] : a[i], r = midSide ? a[i] - b[i] : b[i];
+                CHECK_NEAR(d.channels[0][i], float(l) / 32768.0f, 1e-7);
+                CHECK_NEAR(d.channels[1][i], float(r) / 32768.0f, 1e-7);
+            }
+        }
+    }
+    std::vector<int32_t> quarter(frames, 0x3E800000), eighth(frames, 0x3E000000); // 0.25f and 0.125f bit patterns
+    AudioData d;
+    std::string err;
+    CHECK(loadWavOrAiff(writeFile(dir + "/f.ncw", makeNcw({quarter, eighth}, 32, frames, -32, 3)), d, err));
+    CHECK_NEAR(d.channels[0][600], 0.375, 1e-7);
+    CHECK_NEAR(d.channels[1][600], 0.125, 1e-7);
+}
+
+TEST(Unit, RejectsDamagedNcw) {
+    const std::string dir = tempDir("ncwbad");
+    const std::vector<int32_t> a(1000, 100);
+    const std::string good = makeNcw({a}, 16, a.size(), 8, 0);
+    AudioData d;
+    std::string err;
+    CHECK(loadWavOrAiff(writeFile(dir + "/good.ncw", good), d, err));
+    std::string huge = good;
+    huge.replace(16, 4, le(0x7FFFFFFFu, 4)); // absurd frame count
+    std::string badBlock = good;
+    badBlock[120 + 3 * 4] = 'X'; // first sub-block magic (two blocks: three table entries)
+    std::string badTable = good;
+    badTable.replace(124, 4, le(0xFFFFFFF0u, 4));
+    for (const auto& bytes : {good.substr(0, 200), good.substr(0, good.size() - 1), huge, badBlock, badTable})
+        CHECK(!loadWavOrAiff(writeFile(dir + "/bad.ncw", bytes), d, err));
+}
+
+TEST(Unit, MapsKontaktStyleNames) {
+    auto r = mappingFromFileName("Piano_Cs3_vel100_rr2.ncw");
+    CHECK(r.midi == 49 && r.loVel == 100 && r.roundRobin == 1 && r.keyFromName);
+    r = mappingFromFileName("Grand C4 ff RR 3.ncw");
+    CHECK(r.midi == 60 && r.loVel < 0 && r.roundRobin == 2);
+    r = mappingFromFileName("Str-F#2-velocity64-round1.wav");
+    CHECK(r.midi == 42 && r.loVel == 64 && r.roundRobin == 0);
+    r = mappingFromFileName("Keys_A3_112.wav");
+    CHECK(r.midi == 57 && r.loVel == 112);
+    r = mappingFromFileName("Keys_A3_02.wav");
+    CHECK(r.midi == 57 && r.loVel == 1 && r.hiVel == 127);
+
+    std::vector<SampleRef> layers = {mappingFromFileName("x_C4_p.ncw"), mappingFromFileName("x_C4_ff.ncw"), mappingFromFileName("x_C4_mf.ncw")};
+    assignLayerRanges(layers);
+    CHECK(layers[0].hiVel < layers[2].loVel + 1 && layers[2].hiVel < layers[1].loVel + 1);
+    CHECK(layers[0].loVel == 1 && layers[1].hiVel == 127);
+}
+
+TEST(Unit, ExplainsContainerOnlyLibraries) {
+    const std::string dir = tempDir("nkionly");
+    writeFile(dir + "/Instrument.nki", "x");
+    std::vector<SampleRef> out;
+    std::vector<std::string> warnings;
+    std::string err;
+    CHECK(!scanLibrary(dir, out, warnings, err));
+    CHECK(err.find(".nkx") != std::string::npos);
+}

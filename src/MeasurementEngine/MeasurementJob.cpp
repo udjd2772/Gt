@@ -15,6 +15,7 @@ bool MeasurementJob::start(std::vector<SampleRef> s, AnalysisSettings cfg, std::
     settings = cfg;
     name = std::move(profileName);
     loader = std::move(l);
+    keysResolved = false;
     {
         std::lock_guard lock(mutex);
         measured.clear(); releases.clear(); pedals.clear(); messages.clear(); failed.clear(); haveProfile = false;
@@ -60,8 +61,58 @@ void MeasurementJob::log(const std::string& m) {
 std::vector<std::string> MeasurementJob::takeLog() { std::lock_guard lock(mutex); return std::exchange(messages, {}); }
 int MeasurementJob::failedCount() const { std::lock_guard lock(mutex); return int(failed.size()); }
 
+// Runs once, before any analysis: other workers wait, then only read `samples`.
+void MeasurementJob::resolveKeys() {
+    std::lock_guard once(keyMutex);
+    if (keysResolved || !settings.detectKeys) return;
+    const auto pitchOf = [this](const SampleRef& ref) {
+        AudioData audio;
+        std::string error;
+        try {
+            return loader(ref.path, audio, error) ? estimateMidiPitch(audio) : -1.0;
+        } catch (const std::exception&) {
+            return -1.0;
+        }
+    };
+
+    // Octave convention: many libraries call middle C "C3", others "C4".
+    std::vector<size_t> named;
+    for (size_t i = 0; i < samples.size(); ++i)
+        if (samples[i].keyFromName && !samples[i].release && !samples[i].pedal && samples[i].midi >= 0) named.push_back(i);
+    const size_t probes = std::min<size_t>(named.size(), 15);
+    std::map<int, int> votes;
+    int counted = 0;
+    for (size_t p = 0; p < probes && !cancelled.load(); ++p) {
+        const SampleRef& ref = samples[named[p * named.size() / probes]];
+        const double pitch = pitchOf(ref);
+        if (pitch < 0) continue;
+        const double octaves = (pitch - ref.midi) / 12.0;
+        ++counted;
+        if (std::abs(octaves - std::round(octaves)) * 12.0 < 0.8) ++votes[int(std::lround(octaves))];
+    }
+    for (const auto& [shift, n] : votes)
+        if (shift != 0 && std::abs(shift) <= 2 && counted >= 3 && n * 4 >= counted * 3) {
+            for (auto& s : samples)
+                if (s.keyFromName && s.midi >= 0) s.midi = std::clamp(s.midi + 12 * shift, 0, 127);
+            log("note names are " + std::to_string(std::abs(shift)) + " octave(s) " + (shift > 0 ? "below" : "above")
+                + " the sounding pitch: keys shifted to match the audio");
+        }
+
+    for (auto& s : samples) {
+        if (cancelled.load()) return;
+        if (s.midi >= 0 || s.pedal || s.release) continue;
+        const double pitch = pitchOf(s);
+        const int key = pitch < 0 ? -1 : int(std::lround(pitch));
+        if (key < 0 || key > 127) continue; // stays unmapped and is reported as failed
+        s.midi = key;
+        log("key " + std::to_string(key) + " detected from audio: " + s.path);
+    }
+    keysResolved = true;
+}
+
 void MeasurementJob::worker() {
     ScopedNoDenormals noDenormals;
+    resolveKeys();
     for (;;) {
         size_t index = 0;
         {
