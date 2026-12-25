@@ -1,0 +1,84 @@
+name: Import SFIM source archive
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "SFIM-source(5).zip"
+      - ".github/workflows/import-archive.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-sfim-archive
+  cancel-in-progress: false
+
+jobs:
+  extract-and-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract and validate source archive
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import zipfile
+
+          archive = Path("SFIM-source(5).zip")
+          if not archive.is_file():
+              raise SystemExit("SFIM-source(5).zip is missing")
+
+          required = {"CMakeLists.txt", "CMakePresets.json", "README.md"}
+          with zipfile.ZipFile(archive) as zf:
+              names = set()
+              for info in zf.infolist():
+                  raw = info.filename
+                  path = PurePosixPath(raw)
+                  if path.is_absolute() or ".." in path.parts:
+                      raise SystemExit(f"Unsafe archive path: {raw}")
+                  if not path.parts or path.parts[0] == ".git":
+                      raise SystemExit(f"Disallowed archive path: {raw}")
+                  mode = info.external_attr >> 16
+                  if mode & 0o170000 == 0o120000:
+                      raise SystemExit(f"Symlink entry is not allowed: {raw}")
+                  if not info.is_dir():
+                      names.add(raw)
+              missing = required - names
+              if missing:
+                  raise SystemExit("Required source files missing: " + ", ".join(sorted(missing)))
+              zf.extractall(".")
+
+          print(f"Extracted and validated {len(names)} files.")
+          PY
+
+      - name: Verify project and workflows
+        run: |
+          test -f CMakeLists.txt
+          test -f CMakePresets.json
+          test -d src
+          test -d tests
+          test -f .github/workflows/windows-ci.yml
+          test -f .github/workflows/validation.yml
+          test -f .github/workflows/windows-release.yml
+          echo "Project source tree is present."
+
+      - name: Commit extracted source
+        shell: bash
+        run: |
+          rm -f "SFIM-source(5).zip"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+          else
+            git commit -m "Import extracted SFIM source tree"
+            git push origin HEAD:main
+          fi
