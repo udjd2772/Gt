@@ -1,0 +1,54 @@
+name: windows-ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [windows-release, windows-debug]
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner hardware
+        run: Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+      - name: Standalone smoke test and VST3 validation
+        if: matrix.preset == 'windows-release'
+        run: ./scripts/validate.ps1
+      - name: Performance report
+        if: matrix.preset == 'windows-release'
+        run: ./build/windows-release/Release/sfim_benchmark.exe | Tee-Object reports/performance.txt
+      - name: Package
+        if: matrix.preset == 'windows-release'
+        run: ./scripts/package.ps1
+      - name: Upload binaries
+        if: matrix.preset == 'windows-release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SFIM-windows-x64
+          path: dist/SFIM-windows-x64.zip
+          if-no-files-found: error
+      - name: Upload reports and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ matrix.preset }}
+          path: |
+            reports/*.log
+            reports/*.txt
+            build/*/Testing/Temporary/*.log
+          if-no-files-found: ignore
