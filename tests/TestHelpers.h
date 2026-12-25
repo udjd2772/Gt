@@ -64,8 +64,8 @@ inline AudioData toAudio(const Render& r, double sr) {
     AudioData a;
     a.sampleRate = sr;
     a.channels.resize(2);
-    a.channels[0].assign(r.l.begin(), r.l.end());
-    a.channels[1].assign(r.r.begin(), r.r.end());
+    for (const auto x : r.l) a.channels[0].push_back(static_cast<float>(x));
+    for (const auto x : r.r) a.channels[1].push_back(static_cast<float>(x));
     return a;
 }
 } // namespace test

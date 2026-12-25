@@ -23,6 +23,11 @@ bool InstrumentProfile::validate(std::string& error) const {
     if (notes.size() > 20000 || body.size() > 64) return bad("profile is too large");
     if (!in(space.reverbT60, 0.05f, 20) || !in(space.reverbDamping, 0, 1) || !in(space.reverbMix, 0, 1) || !in(space.width, 0, 2))
         return bad("space model out of range");
+    const auto noiseOk = [&](float amp, float hz, float t60) { return in(amp, 0, 4) && in(hz, 1, 48000) && in(t60, 0.001f, 10); };
+    const auto& mech = mechanical;
+    if (!noiseOk(mech.keyOffAmp, mech.keyOffHz, mech.keyOffT60) || !noiseOk(mech.pedalAmp, mech.pedalHz, mech.pedalT60)
+        || !noiseOk(mech.thumpAmp, mech.thumpHz, mech.thumpT60))
+        return bad("mechanical noise data out of range");
     for (const auto& m : body)
         if (!in(m.hz, 10, 20000) || !in(m.q, 0.3f, 500) || !in(m.gain, 0, 4)) return bad("body mode out of range");
     for (const auto& n : notes) {

@@ -116,7 +116,7 @@ public:
             manager->addAudioCallback(&player);
             manager->addMidiInputDeviceCallback({}, &player);
         }
-        editor.reset(static_cast<Editor*>(processor->createEditorIfNeeded()));
+        editor.reset(static_cast<Editor*>(processor->createEditorAndMakeActive()));
         settingsPanel = std::make_unique<SettingsPanel>(*manager, *properties);
         editor->addTab("Audio / MIDI", *settingsPanel);
         window = std::make_unique<MainWindow>(editor.get());

@@ -97,7 +97,7 @@ bool loadWavOrAiff(const std::string& path, AudioData& out, std::string& error) 
     const bool isFloat = wav && format == 3;
     if (!data || channels < 1 || channels > 32 || !(rate >= 8000 && rate <= 768000)
         || (bits != 8 && bits != 16 && bits != 24 && bits != 32 && !(isFloat && bits == 64))
-        || (wav && format != 1 && format != 3)) {
+        || (isFloat && bits != 32 && bits != 64) || (wav && format != 1 && format != 3)) {
         error = "unsupported or damaged audio encoding: " + path;
         return false;
     }

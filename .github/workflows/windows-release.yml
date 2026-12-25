@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and test
         run: ./scripts/build.ps1 -Preset windows-release
       - name: Validate

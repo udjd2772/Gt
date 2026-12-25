@@ -6,6 +6,7 @@
 #include "Presets/PresetLibrary.h"
 #include "SynthesisEngine/Parameters.h"
 #include <fstream>
+#include <limits>
 
 using namespace sfim;
 
@@ -142,4 +143,30 @@ TEST(Unit, SpscQueue) {
     int v = -1;
     for (int i = 0; i < 4; ++i) { CHECK(q.pop(v)); CHECK(v == i); }
     CHECK(!q.pop(v));
+}
+
+TEST(Unit, RejectsFloatWavWithIntegerWidth) {
+    const std::string path = tempDir("badfloat") + "/bad.wav";
+    AudioData d;
+    d.sampleRate = 48000;
+    d.channels.assign(1, std::vector<float>(64, 0.25f));
+    std::string err;
+    CHECK(writeWav(path, d, err));
+    {
+        std::fstream f(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::in | std::ios::out | std::ios::binary);
+        f.seekp(34); // bits per sample: claim 16-bit while the format stays IEEE float
+        f.put(16);
+    }
+    AudioData out;
+    CHECK(!loadWavOrAiff(path, out, err));
+}
+
+TEST(Unit, RejectsOutOfRangeMechanicalNoise) {
+    std::string err;
+    auto p = makeDefaultPiano();
+    p.mechanical.keyOffHz = -1.0f;
+    CHECK(!p.validate(err));
+    p = makeDefaultPiano();
+    p.mechanical.pedalT60 = std::numeric_limits<float>::infinity();
+    CHECK(!p.validate(err));
 }

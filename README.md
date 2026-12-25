@@ -3,29 +3,19 @@
 Windows x64용 Standalone 앱과 VST3 악기입니다. 연주할 때 PCM·샘플·웨이브테이블·IR을 전혀 쓰지 않고,
 숫자로만 된 Instrument Profile(`*.sfim`)을 C++20 DSP로 실시간 합성합니다.
 
-## 처음 푸시하기
-ZIP을 푼 폴더(이 README가 있는 곳)에서, GitHub에 만든 **빈 저장소** 주소를 넣어 실행합니다.
-
-```
-git init -b main
-git add .
-git commit -m "Initial import"
-git remote add origin https://github.com/<계정>/<저장소>.git
-git push -u origin main
-```
-
-웹 업로드는 `.github` 폴더가 빠지기 쉬우므로 git 또는 GitHub Desktop을 권장합니다.
+## 빌드와 릴리스
 푸시하면 Actions의 `windows-ci`(빌드·테스트·VST3 검증·성능·Artifact)와 `validation`(Scalar, ASan)이 시작됩니다.
 결과물은 `windows-ci` 실행 화면의 Artifact `SFIM-windows-x64`입니다. `v1.0.0` 같은 태그를 푸시하면 초안 Release가 생깁니다.
 
 ## 현재 검증 상태 (중요)
 | 항목 | 상태 |
 |---|---|
-| 코어 빌드·자동 테스트 37개 (Linux GCC 13) | 통과 |
+| 코어 빌드·자동 테스트 (Linux GCC 13) | 통과 |
 | AddressSanitizer/UBSan(전체), ThreadSanitizer(합성·통합) (Linux) | 통과 |
 | Standalone·VST3 빌드, pluginval 1.0.4 강도 8 (Linux) | 통과 |
 | 코어·테스트·MME 코드의 Windows 교차 컴파일 (MinGW) | 컴파일 성공, 실행은 못 함 |
-| **MSVC 빌드, GitHub Runner** | **미검증 — 첫 푸시에서 확인** |
+| MSVC 빌드·테스트(Release/Debug/Scalar/ASan), GitHub Runner | 통과 |
+| Windows Standalone 스모크 테스트, pluginval 1.0.4 강도 8 (GitHub Runner) | 통과 (VST3 validator 단계는 건너뜀) |
 | **실제 Windows 오디오·MIDI 장치, DAW** | **미검증** |
 | **청감 평가, 실제 녹음 라이브러리 계측** | **미실시** |
 

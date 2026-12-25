@@ -17,7 +17,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Record runner hardware
         run: Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors
       - name: Configure
@@ -37,14 +37,14 @@ jobs:
         run: ./scripts/package.ps1
       - name: Upload binaries
         if: matrix.preset == 'windows-release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: SFIM-windows-x64
           path: dist/SFIM-windows-x64.zip
           if-no-files-found: error
       - name: Upload reports and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: reports-${{ matrix.preset }}
           path: |

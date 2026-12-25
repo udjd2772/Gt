@@ -15,7 +15,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
@@ -32,7 +32,7 @@ jobs:
         run: ctest --preset ${{ matrix.preset }}
       - name: Upload logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: validation-${{ matrix.preset }}
           path: build/*/Testing/Temporary/*.log
